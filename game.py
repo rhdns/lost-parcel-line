@@ -6,7 +6,7 @@ import re
 GREETING = (
     "You've reached the Lost Parcel Line. I'm Ada, an AI station keeper. "
     "A parcel arrived without a name. Ask me about the parcel, the roster, "
-    "or the ledger, then tell me who should collect it when you are ready. "
+    "the ledger, or one of the staff, then tell me who should collect it when you are ready. "
     "Please keep personal information out of the call."
 )
 
@@ -15,13 +15,19 @@ CLUES = {
     "roster": "Mara repairs brass clocks. Ivo paints station signs. Nell restores paper maps.",
     "ledger": "The sender wrote: for the person fixing the platform clock, before the last train.",
 }
-NAMES = {"mara", "ivo", "nell"}
-ACTIONS = {*CLUES, "hint", "recap", "guess", "help", "other"}
+WITNESSES = {
+    "mara": "Mara here. The platform clock stopped at eleven. I sent for a brass replacement gear.",
+    "ivo": "Ivo speaking. The blue paper is mine. I loaned the station a roll, so anyone could have used it.",
+    "nell": "This is Nell. I logged the parcel after the last pickup. The sender asked for the clock repairer.",
+}
+NAMES = WITNESSES.keys()
+ACTIONS = {*CLUES, "hint", "recap", "guess", "witness", "help", "other"}
 
 
 @dataclass
 class Mystery:
     heard: list[str] = field(default_factory=list)
+    interviewed: list[str] = field(default_factory=list)
     solved: bool = False
 
     def reply(self, action: str, suspect: str = "") -> str:
@@ -29,14 +35,22 @@ class Mystery:
             if action not in self.heard:
                 self.heard.append(action)
             return CLUES[action]
+        if action == "witness":
+            if suspect not in WITNESSES:
+                return "Who should I put on the line? Mara, Ivo, or Nell?"
+            if suspect not in self.interviewed:
+                self.interviewed.append(suspect)
+            return WITNESSES[suspect]
         if action == "recap":
-            if not self.heard:
+            if not self.heard and not self.interviewed:
                 return "We haven't checked any clues yet. Ask me about the parcel, the roster, or the ledger."
-            return " ".join(CLUES[clue] for clue in self.heard)
+            records = [CLUES[clue] for clue in self.heard]
+            testimony = [WITNESSES[name] for name in self.interviewed]
+            return " ".join(records + testimony)
         if action == "hint":
             if self.solved:
                 return "You've already solved it. I can read back your clues if you'd like."
-            if len(self.heard) < 2:
+            if len(self.heard) + len(self.interviewed) < 2:
                 next_clue = next(clue for clue in CLUES if clue not in self.heard)
                 return f"Try asking me about the {next_clue}."
             return "The parcel's material is a lead. The sender's note tells us what work it was meant for."
@@ -45,12 +59,12 @@ class Mystery:
                 return "Whom do you want me to put down? Mara, Ivo, or Nell?"
             if suspect != "mara":
                 return "That name doesn't fit the sender's instructions. Shall I read the ledger again?"
-            if len(self.heard) < 2:
-                return "Mara is a possibility. Check at least two different records before I release the parcel."
+            if len(self.heard) + len(self.interviewed) < 2:
+                return "Mara is a possibility. Check at least two different sources before I release the parcel."
             self.solved = True
             return "Mara it is. She repairs the platform clock, and the brass dust matches her trade. The parcel is signed out. Nicely done."
         if action == "help":
-            return "Ask for a record, a hint, or a recap. When you're ready, say your suspect's name."
+            return "Ask for a record, a witness, a hint, or a recap. When you're ready, say your suspect's name."
         return "I can check the parcel, the roster, or the ledger. Which would you like?"
 
 
@@ -62,6 +76,8 @@ def fallback(transcript: str) -> tuple[str, str]:
         len(words) == 1 or words & {"guess", "choose", "release", "collect"}
     ):
         return "guess", suspects.pop()
+    if len(suspects) == 1 and words & {"speak", "interview", "talk", "question"}:
+        return "witness", suspects.pop()
     for action in ("recap", "hint", "help", *CLUES):
         if action in words:
             return action, ""

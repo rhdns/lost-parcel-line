@@ -1,6 +1,6 @@
 # Lost Parcel Line
 
-Lost Parcel Line is a short, voice-first mystery. A caller reaches Ada, a fictional AI station keeper, and checks three records to work out who should collect an unlabelled parcel. Callers can ask in their own words, interrupt a spoken response, or request a recap of clues already heard.
+Lost Parcel Line is a short, voice-first mystery. A caller reaches Ada, a fictional AI station keeper, and checks records and interviews station staff to work out who should collect an unlabelled parcel. Callers can ask in their own words, interrupt a spoken response, or request a recap of clues already heard.
 
 Twilio Conversation Relay handles telephony, speech recognition and speech playback. A language model maps final caller transcripts to game actions. The game controls its own clues and resolution, so neither the evidence nor the winning condition changes with phrasing. If the model is unavailable, the station keeper recognizes simple commands such as “ledger,” “hint,” or “choose Mara.” The server keeps puzzle state in memory for each connection and does not record calls or log transcripts. Transcripts are sent to the configured model provider for classification.
 

@@ -1,14 +1,17 @@
+import asyncio
 import os
-from unittest import TestCase
+from threading import Event
+from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import patch
 from xml.etree.ElementTree import fromstring
 
+import httpx
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 from twilio.request_validator import RequestValidator
 
-from app import app
-from game import CLUES, Mystery, fallback
+from app import app, classify
+from game import CLUES, WITNESSES, Mystery, fallback
 
 
 class MysteryTests(TestCase):
@@ -28,6 +31,15 @@ class MysteryTests(TestCase):
         first.reply("ledger")
         self.assertEqual(first.reply("recap"), CLUES["ledger"])
         self.assertNotIn(CLUES["ledger"], second.reply("recap"))
+
+    def test_testimony_appears_in_recap_once_and_counts_as_evidence(self):
+        game = Mystery()
+        self.assertEqual(game.reply("witness", "ivo"), WITNESSES["ivo"])
+        game.reply("witness", "ivo")
+        self.assertEqual(game.reply("recap"), WITNESSES["ivo"])
+        self.assertIn("at least two", game.reply("guess", "mara"))
+        game.reply("ledger")
+        self.assertIn("signed out", game.reply("guess", "mara"))
 
     def test_outage_commands(self):
         self.assertEqual(fallback("Please check the ledger"), ("ledger", ""))
@@ -79,3 +91,43 @@ class RelayTests(TestCase):
             ws.send_json({"type": "interrupt"})
             ws.send_json({"type": "prompt", "last": True, "voicePrompt": "recap"})
             self.assertEqual(ws.receive_json()["token"], CLUES["ledger"])
+
+
+    def test_interrupt_cancels_pending_response(self):
+        started, cancelled = Event(), Event()
+
+        async def model(client, transcript):
+            if transcript == "roster":
+                started.set()
+                try:
+                    await asyncio.sleep(30)
+                finally:
+                    cancelled.set()
+            return transcript, ""
+
+        with patch("app.classify", side_effect=model):
+            with self.client.websocket_connect("/relay", headers=self.signed(
+                "wss://parcel.example/relay"
+            )) as ws:
+                ws.send_json({"type": "setup"})
+                ws.send_json({"type": "prompt", "last": True, "voicePrompt": "roster"})
+                self.assertTrue(started.wait(2))
+                ws.send_json({"type": "interrupt"})
+                ws.send_json({"type": "prompt", "last": True, "voicePrompt": "ledger"})
+                self.assertTrue(cancelled.wait(2))
+                self.assertEqual(ws.receive_json()["token"], CLUES["ledger"])
+
+
+class ModelTests(IsolatedAsyncioTestCase):
+    async def test_model_witness_action_and_service_error_fallback(self):
+        responses = iter([
+            httpx.Response(200, json={"choices": [{"message": {
+                "content": '{"action":"witness","suspect":"nell"}',
+            }}]}),
+            httpx.Response(503),
+        ])
+        transport = httpx.MockTransport(lambda request: next(responses))
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test"}):
+            async with httpx.AsyncClient(transport=transport) as client:
+                self.assertEqual(await classify(client, "Put the map restorer through"), ("witness", "nell"))
+                self.assertEqual(await classify(client, "Please read the ledger"), ("ledger", ""))
