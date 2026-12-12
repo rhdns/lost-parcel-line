@@ -21,7 +21,21 @@ WITNESSES = {
     "nell": "This is Nell. I logged the parcel after the last pickup. The sender asked for the clock repairer.",
 }
 NAMES = WITNESSES.keys()
-ACTIONS = {*CLUES, "hint", "recap", "guess", "witness", "help", "other"}
+ACTIONS = {*CLUES, "hint", "repeat", "recap", "guess", "witness", "help", "other"}
+
+
+def exact_command(transcript: str) -> tuple[str, str] | None:
+    """Handle unambiguous short commands without waiting for the model."""
+    normalized = " ".join(transcript.lower().strip(" .?!").split())
+    if normalized in {"say that again", "repeat that", "come again"}:
+        return "repeat", ""
+    if normalized in CLUES or normalized in {"help", "hint", "recap", "repeat"}:
+        return normalized, ""
+    match = re.fullmatch(r"(choose|interview) (mara|ivo|nell)", normalized)
+    if match:
+        command, name = match.groups()
+        return ("guess" if command == "choose" else "witness"), name
+    return None
 
 
 @dataclass
@@ -29,6 +43,12 @@ class Mystery:
     heard: list[str] = field(default_factory=list)
     interviewed: list[str] = field(default_factory=list)
     solved: bool = False
+    last_reply: str = GREETING
+
+    def respond(self, action: str, suspect: str = "") -> str:
+        if action != "repeat":
+            self.last_reply = self.reply(action, suspect)
+        return self.last_reply
 
     def reply(self, action: str, suspect: str = "") -> str:
         if action in CLUES:
@@ -64,7 +84,7 @@ class Mystery:
             self.solved = True
             return "Mara it is. She repairs the platform clock, and the brass dust matches her trade. The parcel is signed out. Nicely done."
         if action == "help":
-            return "Ask for a record, a witness, a hint, or a recap. When you're ready, say your suspect's name."
+            return "Ask for a record, a witness, a hint, or a recap. Say repeat to hear my last reply again. When you're ready, say who should collect the parcel."
         return "I can check the parcel, the roster, or the ledger. Which would you like?"
 
 
@@ -78,7 +98,7 @@ def fallback(transcript: str) -> tuple[str, str]:
         return "guess", suspects.pop()
     if len(suspects) == 1 and words & {"speak", "interview", "talk", "question"}:
         return "witness", suspects.pop()
-    for action in ("recap", "hint", "help", *CLUES):
+    for action in ("recap", "repeat", "hint", "help", *CLUES):
         if action in words:
             return action, ""
     return "other", ""

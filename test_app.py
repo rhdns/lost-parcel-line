@@ -2,7 +2,7 @@ import asyncio
 import os
 from threading import Event
 from unittest import IsolatedAsyncioTestCase, TestCase
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from xml.etree.ElementTree import fromstring
 
 import httpx
@@ -70,6 +70,7 @@ class RelayTests(TestCase):
         self.assertEqual(response.status_code, 200)
         relay = fromstring(response.content).find("Connect/ConversationRelay")
         self.assertEqual(relay.attrib["url"], "wss://parcel.example/relay")
+        self.assertEqual(relay.attrib["interruptible"], "speech")
         self.assertEqual(relay.attrib["reportInputDuringAgentSpeech"], "speech")
 
     def test_websocket_requires_signature(self):
@@ -86,12 +87,16 @@ class RelayTests(TestCase):
             ws.send_json({"type": "prompt", "last": True, "voicePrompt": "ledger"})
             self.assertEqual(ws.receive_json(), {
                 "type": "text", "token": CLUES["ledger"], "last": True,
-                "interruptible": "speech",
             })
+            ws.send_json({"type": "prompt", "last": True, "voicePrompt": "interview Ivo"})
+            self.assertEqual(ws.receive_json()["token"], WITNESSES["ivo"])
             ws.send_json({"type": "interrupt"})
+            ws.send_json({"type": "prompt", "last": True, "voicePrompt": "Say that again."})
+            self.assertEqual(ws.receive_json()["token"], WITNESSES["ivo"])
             ws.send_json({"type": "prompt", "last": True, "voicePrompt": "recap"})
-            self.assertEqual(ws.receive_json()["token"], CLUES["ledger"])
-
+            self.assertEqual(ws.receive_json()["token"], f'{CLUES["ledger"]} {WITNESSES["ivo"]}')
+            ws.send_json({"type": "prompt", "last": True, "voicePrompt": "choose Mara"})
+            self.assertIn("signed out", ws.receive_json()["token"])
 
     def test_interrupt_cancels_pending_response(self):
         started, cancelled = Event(), Event()
@@ -119,6 +124,14 @@ class RelayTests(TestCase):
 
 
 class ModelTests(IsolatedAsyncioTestCase):
+    async def test_exact_commands_skip_model(self):
+        client = AsyncMock()
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test"}):
+            self.assertEqual(await classify(client, "Ledger."), ("ledger", ""))
+            self.assertEqual(await classify(client, "Interview Ivo!"), ("witness", "ivo"))
+            self.assertEqual(await classify(client, "Say that again."), ("repeat", ""))
+        client.post.assert_not_awaited()
+
     async def test_model_witness_action_and_service_error_fallback(self):
         responses = iter([
             httpx.Response(200, json={"choices": [{"message": {
